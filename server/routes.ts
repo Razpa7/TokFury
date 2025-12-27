@@ -17,9 +17,7 @@ export async function registerRoutes(
   // Socket.io Setup
   const io = new SocketIOServer(httpServer, {
     path: "/socket.io",
-    cors: {
-      origin: "*",
-    },
+    cors: { origin: "*" },
   });
 
   io.on("connection", (socket) => {
@@ -27,22 +25,25 @@ export async function registerRoutes(
     
     let tiktokConnection: WebcastPushConnection | null = null;
 
-    socket.on("joinStream", async (username: string) => {
-      if (!username) return;
+    socket.on("joinStream", async (data: any) => {
+      // Handle both string and object input
+      const username = typeof data === 'string' ? data : data?.username;
+
+      if (!username) {
+        socket.emit("tiktok:error", "Username is required");
+        return;
+      }
       
       console.log(`Socket ${socket.id} requesting to join stream: ${username}`);
 
-      // If already connected to a different one, disconnect first
       if (tiktokConnection) {
         tiktokConnection.disconnect();
         tiktokConnection = null;
       }
 
       try {
-        // Initialize TikTok connection
         tiktokConnection = new WebcastPushConnection(username);
 
-        // Connect
         const state = await tiktokConnection.connect();
         console.log(`Connected to room ${state.roomId}`);
         
@@ -52,47 +53,28 @@ export async function registerRoutes(
           roomInfo: state.roomInfo 
         });
 
-        // Set up event listeners
-        tiktokConnection.on("chat", (data) => {
-          socket.emit("tiktok:chat", data);
-        });
-
-        tiktokConnection.on("gift", (data) => {
-          socket.emit("tiktok:gift", data);
-        });
-
-        tiktokConnection.on("like", (data) => {
-          socket.emit("tiktok:like", data);
-        });
-        
-        tiktokConnection.on("member", (data) => {
-           // Viewer join
-           socket.emit("tiktok:member", data);
-        });
+        tiktokConnection.on("chat", (data) => socket.emit("tiktok:chat", data));
+        tiktokConnection.on("gift", (data) => socket.emit("tiktok:gift", data));
+        tiktokConnection.on("like", (data) => socket.emit("tiktok:like", data));
+        tiktokConnection.on("member", (data) => socket.emit("tiktok:member", data));
 
         tiktokConnection.on("streamEnd", () => {
           socket.emit("tiktok:streamEnd", { message: "Stream ended" });
         });
 
-        tiktokConnection.on("websocketConnected", () => {
-            console.log("TikTok Websocket connected");
-        });
-
         tiktokConnection.on("error", (err) => {
-            console.error("TikTok connection error:", err);
-            socket.emit("tiktok:error", { message: err.message || "Connection error" });
+          console.error("TikTok connection error:", err);
+          // Send only the message string to avoid React render objects error
+          socket.emit("tiktok:error", err?.message || "Connection error");
         });
 
         tiktokConnection.on("disconnected", () => {
-             console.log("TikTok disconnected");
-             socket.emit("tiktok:disconnected");
+          socket.emit("tiktok:disconnected");
         });
 
       } catch (err: any) {
         console.error("Failed to connect to TikTok:", err);
-        socket.emit("tiktok:error", { 
-          message: err.message || "Failed to connect to stream. Make sure the user is LIVE." 
-        });
+        socket.emit("tiktok:error", err?.message || "Failed to connect to stream. Make sure the user is LIVE.");
         tiktokConnection = null;
       }
     });
